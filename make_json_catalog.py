@@ -16,6 +16,7 @@ import numpy as np
 import random
 import math
 import json
+import re
 
 ## COMMAND-LINE ARG MODULES
 import getopt
@@ -45,6 +46,14 @@ def get_args():
 	parser.add_argument('-inputfile_island','--inputfile_island', dest='inputfile_island', required=True, type=str, default='', help='Input ascii island catalog (.tab)') 
 	parser.add_argument('-inputfile_comp','--inputfile_comp', dest='inputfile_comp', required=True, type=str, default='', help='Input ascii component catalog (.tab)') 
 	parser.add_argument('-outfile','--outfile', dest='outfile', required=False, type=str, default='', help='Output json filename with island+components catalog') 
+
+	parser.add_argument(
+		'--aegean-logfile',
+		type=str,
+		default='',
+		help='Aegean execution log used to verify a successful empty source catalogue',
+	)
+	
 	args = parser.parse_args()	
 
 	return args
@@ -52,14 +61,99 @@ def get_args():
 #################
 ##   HELPERS   ##
 #################
-def get_iau_name(ra_str, dec_str):
+def has_confirmed_empty_result(logfile):
+	"""Verify the explicit zero-source completion message from Aegean."""
+
+	if not logfile or not os.path.isfile(logfile):
+		return False
+
+	with open(logfile, encoding="utf-8", errors="replace") as handle:
+		log = handle.read()
+
+	# - Require one unambiguous final source-count report.
+	counts = re.findall(
+		r"\baegean\s*-\s*main:[ \t]*found[ \t]+(\d+)[ \t]+sources[ \t]+total[ \t]*$",
+		log,
+		flags=re.IGNORECASE | re.MULTILINE,
+	)
+
+	return counts == ["0"]
+	
+def get_iau_name(x_wcs, y_wcs, cs):
+	"""Convert numerical sky coordinates in degrees to an IAU identifier."""
+
+	if cs=="fk5":
+		coord= SkyCoord(
+			ra=float(x_wcs)*u.deg,
+			dec=float(y_wcs)*u.deg,
+			frame=cs
+		)
+		ra= coord.ra.to_string(
+			unit=u.hour,
+			sep="",
+			pad=True,
+			precision=2
+		)
+		dec= coord.dec.to_string(
+			unit=u.deg,
+			sep="",
+			pad=True,
+			alwayssign=True,
+			precision=1
+		)
+		iau_name= f"J{ra}{dec}"
+
+	elif cs=="galactic":
+		coord= SkyCoord(
+			l=float(x_wcs)*u.deg,
+			b=float(y_wcs)*u.deg,
+			frame=cs
+		)
+		l= coord.l.to_string(
+			unit=u.deg,
+			sep="",
+			pad=True,
+			precision=2
+		)
+		b= coord.b.to_string(
+			unit=u.deg,
+			sep="",
+			pad=True,
+			alwayssign=True,
+			precision=1
+		)
+		iau_name= f"G{l}{b}"
+
+	else:
+		err= f"Unsupported cs={cs}!"
+		logger.error(err)
+		raise RuntimeError(err)
+
+	return iau_name
+	
+def get_iau_name_old(x_wcs_str, y_wcs_str, cs):
 	""" Convert ra/dec string to IAU identifier"""
-	#print("pto 1")
-	coord = SkyCoord(ra=ra_str, dec=dec_str, unit=(u.hourangle, u.deg), frame='fk5')
-	#print("pto 2")
-	ra = coord.ra.to_string(unit=u.hour, sep='', pad=True, precision=2)
-	dec = coord.dec.to_string(sep='', pad=True, alwayssign=True, precision=1)
-	return f"J{ra}{dec}"
+	
+	# BUGGED IN GALACTIC PLANE CONV & ISLAND/COMPONENT CONSISTENCY
+	iau_name= ""
+	if cs=="fk5":
+		coord = SkyCoord(ra=x_wcs_str, dec=y_wcs_str, unit=(u.hourangle, u.deg), frame=cs)
+		ra = coord.ra.to_string(unit=u.hour, sep='', pad=True, precision=2)
+		dec = coord.dec.to_string(sep='', pad=True, alwayssign=True, precision=1)
+		iau_name= f"J{ra}{dec}"
+		
+	elif cs=="galactic":
+		coord = SkyCoord(l=x_wcs_str, b=y_wcs_str, unit=(u.hourangle, u.deg), frame=cs)
+		l= coord.l.to_string(unit=u.hour, sep='', pad=True, precision=2)
+		b = coord.b.to_string(sep='', pad=True, alwayssign=True, precision=1)
+		iau_name= f"G{l}{b}"
+				
+	else:
+		err= f"Unsupported cs={cs}!"
+		logger.error(err)
+		raise RuntimeError(err)
+	
+	return iau_name
     
 
 def make_island_json_catalog(t_island, t_comp):
@@ -96,21 +190,47 @@ def make_island_json_catalog(t_island, t_comp):
 		
 		uuid= item["uuid"]
 		sname= "S" + str(island_index)
-		ra_str= item["ra_str"]
-		dec_str= item["dec_str"] 
+		colnames= item.colnames
+		
+		# - Check coord system
+		cs= None
+		if 'ra' in colnames and 'dec' in colnames:
+			cs= 'fk5'
+			x_wcs= item["ra"]
+			y_wcs= item["dec"]
+			x_wcs_str= item["ra_str"]
+			y_wcs_str= item["dec_str"]
+		
+		elif 'lon' in colnames and 'lat' in colnames:
+			cs= 'galactic'
+			x_wcs= item["lon"]
+			y_wcs= item["lat"]
+			x_wcs_str= item["lon_str"]
+			y_wcs_str= item["lat_str"]
+		
+		else:
+			err= "Cannot determine the coordinate system of source coordinates (not fk5, not gal)!"
+			print(item)
+			logger.error(err)
+			raise RuntimeError(err)
+		
+		#ra_str= item["ra_str"]
+		#dec_str= item["dec_str"] 
 		
 		#logger.debug(f"get_iau_name for island {island_index} (ra_str={ra_str}, dec_str={dec_str}) ...")
-		iau_name= get_iau_name(ra_str, dec_str)
+		#iau_name= get_iau_name(x_wcs_str, y_wcs_str, cs)
+		iau_name= get_iau_name(x_wcs, y_wcs, cs)
 		
 		# - Fill source dict
 		sdict= {}
 		sdict["name"]= sname
 		#sdict["x0"]= -999 # NOT AVAILABLE
 		#sdict["y0"]= -999 # NOT AVAILABLE
-		sdict["ra"]= float(item["ra"])
-		sdict["dec"]= float(item["dec"])
-		sdict["ra_str"]= item["ra_str"]
-		sdict["dec_str"]= item["dec_str"]
+		sdict["x_wcs"]= float(x_wcs)
+		sdict["y_wcs"]= float(y_wcs)
+		sdict["x_wcs_str"]= str(x_wcs_str)
+		sdict["y_wcs_str"]= str(y_wcs_str)
+		sdict["cs"]= str(cs)
 		#sdict["class_label"]= "UNKNOWN"       # NOT AVAILABLE
 		#sdict["class_score"]= -1              # NOT AVAILABLE      
 		#sdict["morph_label"]= "UNKNOWN"       # NOT AVAILABLE
@@ -129,8 +249,9 @@ def make_island_json_catalog(t_island, t_comp):
 		idict["npix"]= int(item["pixels"])
 		#idict["x"]= -999 # NOT AVAILABLE
 		#idict["y"]= -999 # NOT AVAILABLE
-		idict["ra"]= float(item["ra"])
-		idict["dec"]= float(item["dec"])
+		idict["x_wcs"]= float(x_wcs)
+		idict["y_wcs"]= float(y_wcs)
+		idict["cs"]= str(cs)
 		idict["x_width"]= float(item["x_width"])
 		idict["y_width"]= float(item["y_width"])
 		idict["max_angular_size"]= float(item["max_angular_size"])
@@ -185,8 +306,31 @@ def make_island_json_catalog(t_island, t_comp):
 			
 		# - Fill component dict
 		for item_comp in comp_list:
-			iau_name= get_iau_name(item_comp["ra_str"], item_comp["dec_str"])
+			colnames_comp= item_comp.colnames
 			
+			# - Check coord system
+			cs_comp= None
+			if 'ra' in colnames_comp and 'dec' in colnames_comp:
+				cs_comp= 'fk5'
+				x_wcs_comp= item_comp["ra"]
+				y_wcs_comp= item_comp["dec"]
+				x_wcs_err_comp= item_comp["err_ra"]
+				y_wcs_err_comp= item_comp["err_dec"]
+		
+			elif 'lon' in colnames_comp and 'lat' in colnames_comp:
+				cs_comp= 'galactic'
+				x_wcs_comp= item_comp["lon"]
+				y_wcs_comp= item_comp["lat"]
+				x_wcs_err_comp= item_comp["err_lon"]
+				y_wcs_err_comp= item_comp["err_lat"]
+		
+			else:
+				err= "Cannot determine the coordinate system of source component coordinates (not fk5, not gal)!"
+				logger.error(err)
+				raise RuntimeError(err)
+		
+			iau_name= get_iau_name(x_wcs_comp, y_wcs_comp, cs_comp)
+
 			d_comp= {}
 			d_comp["iau_name"]= str(iau_name)
 			d_comp["uuid"]= str(item_comp["uuid"])
@@ -194,10 +338,11 @@ def make_island_json_catalog(t_island, t_comp):
 			#d_comp["y"]= -999 # NOT AVAILABLE
 			#d_comp["x_err"]= -999 # NOT AVAILABLE
 			#d_comp["y_err"]= -999 # NOT AVAILABLE
-			d_comp["ra"]= float(item_comp["ra"])
-			d_comp["dec"]= float(item_comp["dec"])
-			d_comp["ra_err"]= float(item_comp["err_ra"])
-			d_comp["dec_err"]= float(item_comp["err_dec"])
+			d_comp["x_wcs"]= float(x_wcs_comp)
+			d_comp["y_wcs"]= float(y_wcs_comp)
+			d_comp["cs"]= str(cs_comp)
+			d_comp["x_wcs_err"]= float(x_wcs_err_comp)
+			d_comp["y_wcs_err"]= float(y_wcs_err_comp)
 			d_comp["Speak"]= float(item_comp["peak_flux"])
 			d_comp["Speak_err"]= float(item_comp["err_peak_flux"])
 			d_comp["S"]= float(item_comp["int_flux"])
@@ -269,32 +414,67 @@ def main():
 	if inputfile_island=="" or inputfile_comp=="":
 		err= "One/both input catalog filenames are empty!"
 		logger.error(err)
-		raise RuntimeError(err) from exc
+		raise RuntimeError(err)
 	
-	inputfile_basenoext_island= os.path.splitext(os.path.basename(inputfile_island))[0]
-	inputfile_basenoext_island= inputfile_basenoext_island.strip("_isle")
-	inputfile_basenoext_comp= os.path.splitext(os.path.basename(inputfile_comp))[0]
-	
-	# - Set output filenames
-	outfile= args.outfile
-	if args.outfile=="":
-		outfile= inputfile_basenoext_island + '.json'
-		
-	#===========================
-	#==   READ INPUT CATALOGS
-	#===========================
-	logger.info(f"Reading input island catalog file {inputfile_island} ...")
-	t_island= Table.read(inputfile_island, format="ascii")
+	# - Set output filename.
+	inputfile_basenoext_island = os.path.splitext(os.path.basename(inputfile_island))[0]
 
-	logger.info(f"Reading input component catalog file {inputfile_comp} ...")
-	t_comp= Table.read(inputfile_comp, format="ascii")
-	
+	if inputfile_basenoext_island.endswith("_isle"):
+		inputfile_basenoext_island = inputfile_basenoext_island[:-len("_isle")]
+
+	outfile = args.outfile or inputfile_basenoext_island + ".json"
+
 	#===========================
-	#==   MAKE JSON CATALOGS
+	#==   MAKE JSON CATALOG
 	#===========================
-	logger.info(f"Creating json catalog from input island ({inputfile_island}) and component ({inputfile_comp}) catalog files ...")
-	d= make_island_json_catalog(t_island, t_comp)
-	
+
+	# - Missing tables are valid only when Aegean explicitly reports zero sources.
+	island_exists = os.path.lexists(inputfile_island)
+	comp_exists = os.path.lexists(inputfile_comp)
+	empty_confirmed = has_confirmed_empty_result(args.aegean_logfile)
+
+	if island_exists and comp_exists:
+		# - Normal conversion of the island and component catalogues.
+		logger.info(f"Reading input island catalog file {inputfile_island} ...")
+		t_island = Table.read(inputfile_island, format="ascii")
+
+		logger.info(f"Reading input component catalog file {inputfile_comp} ...")
+		t_comp = Table.read(inputfile_comp, format="ascii")
+
+		# - Make json catalog
+		logger.info(f"Creating json catalog from input island ({inputfile_island}) and component ({inputfile_comp}) catalog files ...")
+		d = make_island_json_catalog(t_island, t_comp)
+
+		# - Reject inconsistent outputs rather than returning stale data.
+		if empty_confirmed and d["sources"]:
+			raise RuntimeError(
+				"Aegean reported zero sources but the output catalog is non-empty."
+			)
+
+	elif not island_exists and not comp_exists and empty_confirmed:
+		# - Successful scientific execution with no extracted sources.
+		logger.info("Aegean reported zero sources; writing a valid empty catalog.")
+
+		# - Make empty json catalog
+		d = {
+			"metadata": {
+				"app": "aegean",
+				"empty_catalog": True,
+				"n_sources": 0,
+				"n_components": 0,
+				"execution_log": os.path.basename(args.aegean_logfile),
+			},
+			"sources": [],
+		}
+
+	else:
+		# - Missing or incomplete scientific output is not an empty catalogue.
+		raise RuntimeError(
+			f"Missing Aegean catalog tables: island={island_exists}, "
+			f"component={comp_exists}, confirmed_empty={empty_confirmed}. "
+			"Cannot generate a reliable JSON catalog."
+		)
+
 	#===========================
 	#==   SAVE JSON CATALOGS
 	#===========================

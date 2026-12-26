@@ -186,6 +186,8 @@ ds9_comp_file="ds9-$filename_base_noext"'_comp.reg'
 
 # - Set logfile
 logfile="output_$filename_base_noext"'.log'
+aegean_logfile="aegean_$filename_base_noext"'.log'
+catalog_json_file="catalog-$filename_base_noext"'.json'
 
 # - Define summary output plot filename
 summary_plot_file="plot_$filename_base_noext"'.png'
@@ -282,30 +284,48 @@ generate_exec_script(){
 			ARGS="--find --cores=$NCORES --noise=$rms_file --background=$bkg_file --maxsummits=$FIT_MAX_COMPONENTS --seedclip=$SEED_THR --floodclip=$MERGE_THR --island --out=$catalog_file --table=$ds9_file,$catalog_tab_file $filename_base"
 			CMD="$EXE $ARGS"
 
+			
 			echo "echo \"INFO: Extracting sources  (CMD=$CMD) ...\""
-			if [ $REDIRECT_LOGS = true ]; then			
-      	echo "$CMD >> $logfile 2>&1"
+
+			# - Capture the finder log in both execution modes.
+			#   Scope pipefail to the Aegean/tee pipeline.
+			echo 'JOB_STATUS=0'
+
+			if [ $REDIRECT_LOGS = true ]; then
+				echo "$CMD > \"$aegean_logfile\" 2>&1 || JOB_STATUS=\$?"
+				echo "cat \"$aegean_logfile\" >> \"$logfile\""
 			else
-				echo "$CMD"
-      fi
+				echo "(set -o pipefail; $CMD 2>&1 | tee \"$aegean_logfile\") || JOB_STATUS=\$?"
+			fi
 
-      echo " "
-
-			echo 'JOB_STATUS=$?'
 			echo 'echo "Source finding terminated with status=$JOB_STATUS"'
+
+			# - Retain execution evidence even if catalogue conversion fails.
+			if [ "$JOB_DIR" != "$JOB_OUTDIR" ]; then
+				echo "cp \"$aegean_logfile\" \"$JOB_OUTDIR/\""
+
+				if [ $REDIRECT_LOGS = true ]; then
+					echo "cp \"$logfile\" \"$JOB_OUTDIR/\""
+				fi
+			fi
+
+			echo 'if [ "$JOB_STATUS" != "0" ]; then'
+			echo '  echo "ERROR: Aegean failed with code=$JOB_STATUS"'
+			echo '  exit "$JOB_STATUS"'
+			echo 'fi'
 
 			echo " "
 
 			if [ $SAVE_CATALOG_TO_JSON = true ]; then
-      	echo 'echo "*************************************************"'
-      	echo 'echo "****         MAKE JSON CATALOG               ****"'
-      	echo 'echo "*************************************************"'
-      
-				echo "if [ -e $JOB_DIR/$island_catalog_tab_file ] ; then"
-				echo "  echo \"INFO: Making json catalog from ascii island+component catalogues ...\""
-				echo "  make_json_catalog.py --inputfile_island=$island_catalog_tab_file --inputfile_comp=$component_catalog_tab_file"
-				echo "fi"	
-			fi
+				echo 'echo "*************************************************"'
+				echo 'echo "****         MAKE JSON CATALOG               ****"'
+				echo 'echo "*************************************************"'
+
+				# - Always invoke the converter. It distinguishes a confirmed
+				#   empty result from missing or inconsistent output files.
+				echo "make_json_catalog.py --inputfile_island=\"$island_catalog_tab_file\" --inputfile_comp=\"$component_catalog_tab_file\" --aegean-logfile=\"$aegean_logfile\" --outfile=\"$catalog_json_file\" || exit \$?"
+			fi			
+			
 			
 			echo " "
 			
@@ -328,7 +348,7 @@ generate_exec_script(){
      
 			echo 'echo "INFO: Clearing data ..."'
 
-			echo 'if [ $REMOVE_IMAGE = false ]; then'
+			echo 'if [ $REMOVE_IMAGE = true ]; then'			
 			echo "  rm $JOB_DIR/$filename_base"
 			echo "fi"
 
@@ -477,7 +497,8 @@ generate_exec_script "$shfile"
 # - Launch run script
 if [ "$RUN_SCRIPT" = true ] ; then
 	echo "INFO: Running script $shfile to local shell system ..."
-	$JOB_DIR/$shfile
+	#$JOB_DIR/$shfile
+	"$JOB_DIR/$shfile" || exit $?
 fi
 
 
