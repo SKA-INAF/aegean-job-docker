@@ -9,7 +9,7 @@ CHANGE_USER=true
 JOB_DIR=""
 JOB_OUTDIR=""
 JOB_ARGS=""
-INPUT_IMAGE=""
+INPUTFILE=""
 
 # - RCLONE OPTIONS
 MOUNT_RCLONE_VOLUME=0
@@ -45,7 +45,7 @@ do
     	JOB_ARGS=`echo "$item" | /bin/sed 's/[-a-zA-Z0-9]*=//'`
     ;;
 		--inputfile=*)
-    	INPUT_IMAGE=`echo $item | /bin/sed 's/[-a-zA-Z0-9]*=//'`
+    	INPUTFILE=`echo $item | /bin/sed 's/[-a-zA-Z0-9]*=//'`
     ;;
 			
 		--mount-rclone-volume=*)
