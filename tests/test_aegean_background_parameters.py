@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-from resolve_bane_background import (
+from helpers.resolve_bane_background import (
 	get_beam_width_pixels,
 	resolve_background_parameters,
 )
@@ -167,7 +167,7 @@ class TestBeamBackgroundParameters(unittest.TestCase):
 		result = subprocess.run(
 			[
 				sys.executable,
-				str(SCRIPTS / "resolve_bane_background.py"),
+				str(SCRIPTS / "helpers" / "resolve_bane_background.py"),
 				"--image", str(self.image),
 				"--box-px", "100",
 				"--grid-px", "20",

@@ -2,16 +2,13 @@
 
 import json
 import os
-import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-
-SCRIPTS = Path(os.environ["AEGEAN_SCRIPTS_DIR"]).resolve()
-
+SCRIPTS = Path(os.environ.get("AEGEAN_SCRIPTS_DIR", Path(__file__).resolve().parents[1])).resolve()
 
 class TestAegeanJob(unittest.TestCase):
 
@@ -68,24 +65,11 @@ exit 0
 			for path in (bane, finder):
 				path.chmod(0o755)
 
-			# - Use the actual JSON converter.
-			converter = bindir / "make_json_catalog.py"
-			converter_cmd = shlex.join([
-				sys.executable,
-				str(SCRIPTS / "make_json_catalog.py"),
-			])
-
-			converter.write_text(
-				f'#!/bin/bash\nexec {converter_cmd} "$@"\n'
-			)
-
-			converter.chmod(0o755)
-
 			env = dict(
 				os.environ,
-				PATH=f"{bindir}:{os.environ['PATH']}",
+				PATH=f"{bindir}:{Path(sys.executable).parent}:{os.environ['PATH']}",
 				AEGEAN_TEST_MODE=mode,
-			)
+			)			
 
 			cmd = [
 				"bash", "-e",

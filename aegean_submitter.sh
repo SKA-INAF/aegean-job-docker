@@ -79,7 +79,15 @@ BEAM_OPTIONS_GIVEN=false
 
 # - Resolve helper location before changing the working directory.
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-BKG_RESOLVER="$SCRIPT_DIR/resolve_bane_background.py"
+
+# - Support both the repository layout and the installed container layout.
+if [ -d "$SCRIPT_DIR/helpers" ]; then
+	HELPERS_DIR="$SCRIPT_DIR/helpers"
+else
+	HELPERS_DIR="$SCRIPT_DIR"
+fi
+
+BKG_RESOLVER="$HELPERS_DIR/resolve_bane_background.py"
 
 FIT_MAX_COMPONENTS="5"
 SEED_THR="5"
@@ -371,7 +379,10 @@ generate_exec_script(){
 
 				# - Always invoke the converter. It distinguishes a confirmed
 				#   empty result from missing or inconsistent output files.
-				echo "make_json_catalog.py --inputfile_island=\"$island_catalog_tab_file\" --inputfile_comp=\"$component_catalog_tab_file\" --aegean-logfile=\"$aegean_logfile\" --outfile=\"$catalog_json_file\" || exit \$?"
+				#echo "make_json_catalog.py --inputfile_island=\"$island_catalog_tab_file\" --inputfile_comp=\"$component_catalog_tab_file\" --aegean-logfile=\"$aegean_logfile\" --outfile=\"$catalog_json_file\" || exit \$?"
+				printf 'python3 %q --inputfile_island=%q --inputfile_comp=%q --aegean-logfile=%q --outfile=%q || exit $?\n' \
+					"$HELPERS_DIR/make_json_catalog.py" "$island_catalog_tab_file" "$component_catalog_tab_file" "$aegean_logfile" "$catalog_json_file"
+				
 			fi			
 			
 			
@@ -384,7 +395,10 @@ generate_exec_script(){
       
 				echo "if [ -e $JOB_DIR/$ds9_comp_file ] ; then"
 				echo "  echo \"INFO: Making summary plot with input image + extracted source islands ...\""
-				echo "  draw_img.py --img=$filename_base --region=$ds9_comp_file --wcs --zmin=0 --zmax=0 --cmap=gray_r --contrast=0.3 --save --outfile=$summary_plot_file"
+				#echo "  draw_img.py --img=$filename_base --region=$ds9_comp_file --wcs --zmin=0 --zmax=0 --cmap=gray_r --contrast=0.3 --save --outfile=$summary_plot_file"
+				printf '  python3 %q --img=%q --region=%q --wcs --zmin=0 --zmax=0 --cmap=gray_r --contrast=0.3 --save --outfile=%q\n' \
+					"$HELPERS_DIR/draw_img.py" "$filename_base" "$ds9_comp_file" "$summary_plot_file"				
+				
 				echo "fi"	
 			fi
 			
