@@ -98,11 +98,14 @@ COPY aegean_submitter.sh /home/$USER/aegean_submitter.sh
 RUN chmod +x /home/$USER/aegean_submitter.sh
 
 # - Copy other scripts
-COPY draw_img.py /home/$USER/draw_img.py
+COPY helpers/draw_img.py /home/$USER/draw_img.py
 RUN chmod +x /home/$USER/draw_img.py
 
-COPY make_json_catalog.py /home/$USER/make_json_catalog.py
+COPY helpers/make_json_catalog.py /home/$USER/make_json_catalog.py
 RUN chmod +x /home/$USER/make_json_catalog.py
+
+COPY helpers/resolve_bane_background.py /home/$USER/resolve_bane_background.py
+RUN chmod +x /home/$USER/resolve_bane_background.py
 
 # - Add dir to PATH
 ENV PATH ${PATH}:/home/$USER

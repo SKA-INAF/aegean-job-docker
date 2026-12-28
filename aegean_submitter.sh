@@ -26,8 +26,13 @@ if [ "$NARGS" -lt 1 ]; then
 	echo "*** OPTIONAL ARGS ***"
 
 	echo "=== AEGEAN OPTIONS ==="
-	echo "--bkggrid=[GRID_SIZE] - The [x,y] size of the grid to use [Default = ~4* beam size square]"
-	echo "--bkgbox=[BOX_SIZE] - The [x,y] size of the box over which the rms/bkg is calculated [Default = 5*grid]"
+	#echo "--bkggrid=[GRID_SIZE] - The [x,y] size of the grid to use [Default = ~4* beam size square]"
+	#echo "--bkgbox=[BOX_SIZE] - The [x,y] size of the box over which the rms/bkg is calculated [Default = 5*grid]"
+	echo "--bkggrid=[GRID_SIZE] - Background grid spacing in pixels"
+	echo "--bkgbox=[BOX_SIZE] - Background box size in pixels"
+	echo "--bkggridbeam=[FACTOR] - Grid spacing in beam FWHM units (0 disables override)"
+	echo "--bkgboxbeam=[FACTOR] - Box size in beam FWHM units (0 disables override)"
+	echo "Positive beam factors override the corresponding pixel parameters."
 	echo "--seedthr=[SEED_THR] - The clipping value (in sigmas) for seeding islands [default: 5]"
 	echo "--mergethr=[MERGE_THR] - The clipping value (in sigmas) for growing islands [default: 4]"
 	echo "--fit-maxcomponents=[NCOMP] - If more than *maxsummits* summits are detected in an island, no fitting is done, only estimation"
@@ -68,6 +73,14 @@ INPUT_IMAGE=""
 #BKG_GRID_SIZE="4"
 BKG_BOX_SIZE=""
 BKG_GRID_SIZE=""
+BKG_BOX_BEAM="0"
+BKG_GRID_BEAM="0"
+BEAM_OPTIONS_GIVEN=false
+
+# - Resolve helper location before changing the working directory.
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+BKG_RESOLVER="$SCRIPT_DIR/resolve_bane_background.py"
+
 FIT_MAX_COMPONENTS="5"
 SEED_THR="5"
 MERGE_THR="4"
@@ -94,6 +107,14 @@ do
 		--bkggrid=*)
     	BKG_GRID_SIZE=`echo $item | sed 's/[-a-zA-Z0-9]*=//'`
     ;;
+		--bkgboxbeam=*)
+			BKG_BOX_BEAM="${item#*=}"
+			BEAM_OPTIONS_GIVEN=true
+		;;
+		--bkggridbeam=*)
+			BKG_GRID_BEAM="${item#*=}"
+			BEAM_OPTIONS_GIVEN=true
+		;;    
 		--seedthr=*)
     	SEED_THR=`echo $item | sed 's/[-a-zA-Z0-9]*=//'`
     ;;
@@ -241,30 +262,57 @@ generate_exec_script(){
       echo 'echo "*************************************************"'
 			
 			EXE="BANE"
-			BKG_GRID_OPTS=""
-			if [ "$BKG_GRID_SIZE" != "" ]; then
-				#BKG_GRID_OPTS="--grid=$BKG_GRID_SIZE $BKG_GRID_SIZE "
-				#BKG_GRID_OPTS="--grid='""$BKG_GRID_SIZE $BKG_GRID_SIZE""' "
-				BKG_GRID_OPTS="--grid $BKG_GRID_SIZE $BKG_GRID_SIZE "
-			fi
-			BKG_BOX_OPTS=""
-			if [ "$BKG_BOX_SIZE" != "" ]; then
-				#BKG_BOX_OPTS="--box=$BKG_BOX_SIZE $BKG_BOX_SIZE "
-				#BKG_BOX_OPTS="--box='""$BKG_BOX_SIZE $BKG_BOX_SIZE""' "
-				BKG_BOX_OPTS="--box $BKG_BOX_SIZE $BKG_BOX_SIZE "
-			fi
-			BKG_OPTS="--cores=$NCORES $BKG_GRID_OPTS $BKG_BOX_OPTS "
 
-			ARGS="$BKG_OPTS $filename_base"
-			
-			CMD="$EXE $ARGS"
+			if [ "$BEAM_OPTIONS_GIVEN" = true ]; then
 
-			echo "echo \"INFO: Computing background & noise maps (CMD=$CMD) ...\""
-			if [ $REDIRECT_LOGS = true ]; then			
-      	echo "$CMD >> $logfile 2>&1"
+				# - Resolve beam-scaled parameters at execution time,
+				#   after the input FITS image has been staged.
+				printf 'BKG_OPTS=$(python3 %q --image=%q --box-px=%q --grid-px=%q --box-beam=%q --grid-beam=%q --report=%q) || exit $?\n' \
+					"$BKG_RESOLVER" \
+					"$filename_base" \
+					"$BKG_BOX_SIZE" \
+					"$BKG_GRID_SIZE" \
+					"$BKG_BOX_BEAM" \
+					"$BKG_GRID_BEAM" \
+					"background-parameters.json"
+
+				echo 'echo "INFO: Computing background & noise maps (BANE background options=$BKG_OPTS)"'
+
+				# - BKG_OPTS contains only validated integer BANE arguments.
+				printf 'BANE --cores=%q $BKG_OPTS %q' "$NCORES" "$filename_base"
+
+				if [ "$REDIRECT_LOGS" = true ]; then
+					printf ' >> %q 2>&1\n' "$logfile"
+				else
+					printf '\n'
+				fi
+
 			else
-				echo "$CMD"
-      fi
+
+				# - Preserve the legacy pixel-based execution path.
+				BKG_GRID_OPTS=""
+				if [ "$BKG_GRID_SIZE" != "" ]; then
+					BKG_GRID_OPTS="--grid $BKG_GRID_SIZE $BKG_GRID_SIZE "
+				fi
+
+				BKG_BOX_OPTS=""
+				if [ "$BKG_BOX_SIZE" != "" ]; then
+					BKG_BOX_OPTS="--box $BKG_BOX_SIZE $BKG_BOX_SIZE "
+				fi
+
+				BKG_OPTS="--cores=$NCORES $BKG_GRID_OPTS $BKG_BOX_OPTS "
+				ARGS="$BKG_OPTS $filename_base"
+				CMD="$EXE $ARGS"
+
+				echo "echo \"INFO: Computing background & noise maps (CMD=$CMD) ...\""
+
+				if [ "$REDIRECT_LOGS" = true ]; then
+					echo "$CMD >> $logfile 2>&1"
+				else
+					echo "$CMD"
+				fi
+
+			fi
 
 			echo " "
 
